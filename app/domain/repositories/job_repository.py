@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from app.domain.entities.job import Job
+from app.domain.enums.job_status import JobStatus
 from app.domain.value_objects.job_id import JobId
 from app.domain.value_objects.tenant_id import TenantId
 
@@ -17,6 +18,22 @@ class JobRepository(ABC):
         self,
         job: Job,
     ) -> None: ...
+
+    @abstractmethod
+    def save_if_status(
+        self,
+        job: Job,
+        expected_status: JobStatus,
+    ) -> bool:
+        """
+        Persist updated job state only if the stored row is still in
+        expected_status and belongs to job.tenant_id.
+
+        Returns True when the update was applied, or False if the job
+        does not exist in that tenant or moved concurrently to a
+        different status.
+        """
+        ...
 
     @abstractmethod
     def get_by_id(

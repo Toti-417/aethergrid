@@ -33,19 +33,42 @@ class PostgresJobRepository(JobRepository):
     def __init__(self, pool: ConnectionPool) -> None:
         self._pool = pool
 
-    def save(self, job: Job) -> None:
+    @staticmethod
+    def _job_params(job: Job) -> dict[str, Any]:
         assigned_node_id = (
             str(job.assigned_node_id)
             if job.assigned_node_id is not None
             else None
         )
-
         command = (
             json.dumps(job.command)
             if job.command is not None
             else None
         )
+        return {
+            "id": str(job.id),
+            "cpu_cores": job.resources.cpu_cores,
+            "memory_mib": job.resources.memory_mib,
+            "vram_mib": job.resources.vram_mib,
+            "priority": job.priority,
+            "constraints": json.dumps(job.constraints),
+            "max_retries": job.max_retries,
+            "retry_count": job.retry_count,
+            "status": job.status.value,
+            "assigned_node_id": assigned_node_id,
+            "submitted_at": job.submitted_at,
+            "started_at": job.started_at,
+            "completed_at": job.completed_at,
+            "command": command,
+            "exit_code": job.exit_code,
+            "cancellation_requested_at": job.cancellation_requested_at,
+            "execution_timeout_seconds": (
+                job.execution_timeout.total_seconds()
+            ),
+            "tenant_id": str(job.tenant_id),
+        }
 
+    def save(self, job: Job) -> None:
         with self._pool.connection() as conn:
             cursor = conn.execute(
                 """
@@ -86,34 +109,49 @@ class PostgresJobRepository(JobRepository):
                     execution_timeout_seconds = EXCLUDED.execution_timeout_seconds
                 WHERE jobs.tenant_id = EXCLUDED.tenant_id
                 """,
-                {
-                    "id": str(job.id),
-                    "cpu_cores": job.resources.cpu_cores,
-                    "memory_mib": job.resources.memory_mib,
-                    "vram_mib": job.resources.vram_mib,
-                    "priority": job.priority,
-                    "constraints": json.dumps(job.constraints),
-                    "max_retries": job.max_retries,
-                    "retry_count": job.retry_count,
-                    "status": job.status.value,
-                    "assigned_node_id": assigned_node_id,
-                    "submitted_at": job.submitted_at,
-                    "started_at": job.started_at,
-                    "completed_at": job.completed_at,
-                    "command": command,
-                    "exit_code": job.exit_code,
-                    "cancellation_requested_at": job.cancellation_requested_at,
-                    "execution_timeout_seconds": (
-                        job.execution_timeout.total_seconds()
-                    ),
-                    "tenant_id": str(job.tenant_id),
-                },
+                self._job_params(job),
             )
 
             if cursor.rowcount == 0:
                 raise JobTenantConflictError(
                     f"job {job.id} belongs to another tenant"
                 )
+
+    def save_if_status(
+        self,
+        job: Job,
+        expected_status: JobStatus,
+    ) -> bool:
+        with self._pool.connection() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE jobs SET
+                    cpu_cores = %(cpu_cores)s,
+                    memory_mib = %(memory_mib)s,
+                    vram_mib = %(vram_mib)s,
+                    priority = %(priority)s,
+                    constraints = %(constraints)s,
+                    max_retries = %(max_retries)s,
+                    retry_count = %(retry_count)s,
+                    status = %(status)s,
+                    assigned_node_id = %(assigned_node_id)s,
+                    submitted_at = %(submitted_at)s,
+                    started_at = %(started_at)s,
+                    completed_at = %(completed_at)s,
+                    command = %(command)s,
+                    exit_code = %(exit_code)s,
+                    cancellation_requested_at = %(cancellation_requested_at)s,
+                    execution_timeout_seconds = %(execution_timeout_seconds)s
+                WHERE id = %(id)s
+                  AND tenant_id = %(tenant_id)s
+                  AND status = %(expected_status)s
+                """,
+                {
+                    **self._job_params(job),
+                    "expected_status": expected_status.value,
+                },
+            )
+            return cursor.rowcount > 0
 
     def get_by_id(
         self,

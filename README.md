@@ -328,6 +328,14 @@ CI runs the full test suite against a live Postgres service on every push. See `
 
 ---
 
+## Evaluation Notes
+
+See [EVALUATION_REPORT.md](EVALUATION_REPORT.md) for the distributed systems failure-mode analysis, technical design assessment, and implementation notes for the status-fenced cancellation fix (`JobRepository.save_if_status` and `CancelJobService`, tested in `tests/application/test_cancel_job_concurrency.py`).
+
+Run the cancellation concurrency and unit tests against SQLite in-memory storage with `NEUROMESH_STORAGE_BACKEND=sqlite`, `NEUROMESH_DB_PATH=:memory:`, and `pytest tests/application/test_cancel_job_concurrency.py tests/application/test_cancel_job_service.py tests/presentation/test_cancel_job_api.py -v`.
+
+---
+
 ## Contributing
 
 Fork the repository, create a branch, and open a pull request against

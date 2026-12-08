@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 from app.domain.entities.job import Job
 from app.domain.enums.job_status import JobStatus
 from app.domain.exceptions.job_tenant_conflict_error import (
@@ -19,6 +21,7 @@ class InMemoryJobRepository(JobRepository):
         self,
         jobs: list[Job] | None = None,
     ) -> None:
+        self._lock = threading.RLock()
         self._jobs: dict[str, Job] = {}
 
         if jobs is not None:
@@ -29,14 +32,42 @@ class InMemoryJobRepository(JobRepository):
         self,
         job: Job,
     ) -> None:
-        existing = self._jobs.get(str(job.id))
+        with self._lock:
+            existing = self._jobs.get(str(job.id))
 
-        if existing is not None and existing.tenant_id != job.tenant_id:
-            raise JobTenantConflictError(
-                f"job {job.id} belongs to another tenant"
-            )
+            if existing is not None and existing.tenant_id != job.tenant_id:
+                raise JobTenantConflictError(
+                    f"job {job.id} belongs to another tenant"
+                )
 
-        self._jobs[str(job.id)] = job
+            self._jobs[str(job.id)] = job
+
+    def save_if_status(
+        self,
+        job: Job,
+        expected_status: JobStatus,
+    ) -> bool:
+        with self._lock:
+            existing = self._jobs.get(str(job.id))
+
+            if existing is None or existing.tenant_id != job.tenant_id:
+                return False
+
+            if existing.status != expected_status:
+                return False
+
+            if existing is not job:
+                existing.status = job.status
+                existing.assigned_node_id = job.assigned_node_id
+                existing.retry_count = job.retry_count
+                existing.started_at = job.started_at
+                existing.completed_at = job.completed_at
+                existing.cancellation_requested_at = (
+                    job.cancellation_requested_at
+                )
+                existing.exit_code = job.exit_code
+
+            return True
 
     def clear(
         self,

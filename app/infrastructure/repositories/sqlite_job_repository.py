@@ -112,16 +112,40 @@ class SqliteJobRepository(JobRepository):
                 "ALTER TABLE jobs ADD COLUMN execution_timeout_seconds REAL",
             )
 
-    def save(
-        self,
-        job: Job,
-    ) -> None:
+    @staticmethod
+    def _update_values(job: Job) -> tuple[object, ...]:
         command = (
             json.dumps(job.command)
             if job.command is not None
             else None
         )
+        return (
+            job.resources.cpu_cores,
+            job.resources.memory_mib,
+            job.resources.vram_mib,
+            job.priority,
+            json.dumps(job.constraints),
+            job.max_retries,
+            job.retry_count,
+            job.status.value,
+            (str(job.assigned_node_id) if job.assigned_node_id is not None else None),
+            job.submitted_at.isoformat(),
+            (job.started_at.isoformat() if job.started_at is not None else None),
+            (job.completed_at.isoformat() if job.completed_at is not None else None),
+            command,
+            job.exit_code,
+            (
+                job.cancellation_requested_at.isoformat()
+                if job.cancellation_requested_at is not None
+                else None
+            ),
+            job.execution_timeout.total_seconds(),
+        )
 
+    def save(
+        self,
+        job: Job,
+    ) -> None:
         cursor = self._connection.execute(
             """
             INSERT INTO jobs (
@@ -165,26 +189,7 @@ class SqliteJobRepository(JobRepository):
             """,
             (
                 str(job.id),
-                job.resources.cpu_cores,
-                job.resources.memory_mib,
-                job.resources.vram_mib,
-                job.priority,
-                json.dumps(job.constraints),
-                job.max_retries,
-                job.retry_count,
-                job.status.value,
-                (str(job.assigned_node_id) if job.assigned_node_id is not None else None),
-                job.submitted_at.isoformat(),
-                (job.started_at.isoformat() if job.started_at is not None else None),
-                (job.completed_at.isoformat() if job.completed_at is not None else None),
-                command,
-                job.exit_code,
-                (
-                    job.cancellation_requested_at.isoformat()
-                    if job.cancellation_requested_at is not None
-                    else None
-                ),
-                job.execution_timeout.total_seconds(),
+                *self._update_values(job),
                 str(job.tenant_id),
             ),
         )
@@ -195,6 +200,48 @@ class SqliteJobRepository(JobRepository):
             )
 
         self._connection.commit()
+
+    def save_if_status(
+        self,
+        job: Job,
+        expected_status: JobStatus,
+    ) -> bool:
+        cursor = self._connection.execute(
+            """
+            UPDATE jobs SET
+                cpu_cores = ?,
+                memory_mib = ?,
+                vram_mib = ?,
+                priority = ?,
+                constraints = ?,
+                max_retries = ?,
+                retry_count = ?,
+                status = ?,
+                assigned_node_id = ?,
+                submitted_at = ?,
+                started_at = ?,
+                completed_at = ?,
+                command = ?,
+                exit_code = ?,
+                cancellation_requested_at = ?,
+                execution_timeout_seconds = ?
+            WHERE id = ?
+              AND tenant_id = ?
+              AND status = ?
+            """,
+            (
+                *self._update_values(job),
+                str(job.id),
+                str(job.tenant_id),
+                expected_status.value,
+            ),
+        )
+
+        if cursor.rowcount == 0:
+            return False
+
+        self._connection.commit()
+        return True
 
     def get_by_id(
         self,
